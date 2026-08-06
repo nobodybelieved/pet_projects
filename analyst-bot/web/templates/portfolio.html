@@ -1,0 +1,83 @@
+{% extends "base.html" %}{% set active='portfolio' %}
+{% block title %}Portfolio — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-8. Portfolio overlay — где ты сейчас</h1>
+<p class="muted">Экран не даёт рекомендаций и не считает целевые веса.
+Только фактические позиции твоего счёта на фоне ранжирования: где каждая
+бумага в распределении quiet_score, в какой корзине, и её downside-corr к NVDA.</p>
+
+{% if meta.error %}
+<div class="warn">Alpaca недоступна ({{ meta.error }}) — показаны веса из
+config.PORTFOLIO_WEIGHTS как запасной вариант.</div>
+{% else %}
+<div class="card">Источник: <b>Alpaca paper</b> (живые позиции){% if meta.equity %},
+  equity = ${{ '{:,.0f}'.format(meta.equity) }}{% endif %}.
+  Вес = market_value позиции / сумма всех позиций.</div>
+{% endif %}
+
+<div class="card">
+<table>
+  <tr><th>тикер</th><th>вес</th><th>P&amp;L %</th><th>корзина</th>
+      <th>quiet_score</th><th>rank</th>
+      <th>перцентиль score во вселенной</th><th>downside_corr → NVDA</th><th>флаги</th></tr>
+  {% for p in positions %}
+  <tr>
+    <td><a href="/ticker/{{ p.ticker }}">{{ p.ticker }}</a></td>
+    <td>{{ (p.weight * 100)|round(1) }}%</td>
+    <td class="{{ 'green' if p.unrealized_plpc and p.unrealized_plpc > 0 else ('red' if p.unrealized_plpc and p.unrealized_plpc < 0 else '') }}">
+      {{ (p.unrealized_plpc*100)|round(1) if p.unrealized_plpc is not none else '—' }}</td>
+    <td>{% if p.basket=='quiet' %}<span class="badge" style="background:#1c3a2a;color:#39d98a">тихая</span>
+        {% elif p.basket=='active' %}<span class="badge" style="background:#3a2b17;color:#ffd166">активная</span>
+        {% else %}—{% endif %}</td>
+    <td>{{ p.quiet_score|round(3) if p.quiet_score is not none else '—' }}</td>
+    <td>{{ p.quiet_rank|round(0) if p.quiet_rank is not none else '—' }}</td>
+    <td>{{ p.score_percentile if p.score_percentile is not none else '—' }}</td>
+    <td class="{{ 'red' if p.downside_corr_nvda is not none and p.downside_corr_nvda > 0.6 }}">
+      {{ p.downside_corr_nvda|round(3) if p.downside_corr_nvda is not none else '—' }}</td>
+    <td style="text-align:left">
+      {% if not p.in_report %}<span class="badge">вне отчёта</span>{% endif %}
+      {% if p.no_fundamental_coverage %}<span class="badge">no-fund</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="muted" style="margin-top:8px"><b>Перцентиль score во вселенной</b> —
+сколько % отранжированных имён тише этой бумаги.
+Пример: 97 = тише 97% рынка (почти самая тихая); 20 = тише лишь 20% (шумная).</p>
+</div>
+
+<div class="chart-box">
+  <b>Распределение quiet_score вселенной; позиции — вертикальные точки</b>
+  <canvas id="dist"></canvas>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const SCORES = {{ scores_json|safe }};
+const POS = {{ positions | tojson }};
+const gridColor='#233049', tickColor='#8fa1c0';
+const bins = 25;
+if (SCORES.length) {
+  const mn = Math.min(...SCORES), mx = Math.max(...SCORES), w = (mx - mn) / bins || 1;
+  const counts = Array(bins).fill(0);
+  SCORES.forEach(s => counts[Math.min(bins - 1, Math.floor((s - mn) / w))]++);
+  const labels = Array.from({length: bins}, (_, i) => (mn + w * (i + 0.5)).toFixed(2));
+  const posPoints = POS.filter(p => p.quiet_score !== null).map(p => ({
+    x: labels[Math.min(bins - 1, Math.floor((p.quiet_score - mn) / w))],
+    y: Math.max(...counts) * 0.6, t: p.ticker }));
+  new Chart(document.getElementById('dist'), {
+    data: { labels,
+      datasets: [
+        { type: 'bar', label: 'вселенная', data: counts, backgroundColor: '#4d7cc7' },
+        { type: 'scatter', label: 'позиции', data: posPoints,
+          pointRadius: 6, pointStyle: 'triangle', backgroundColor: '#ffd166' }]},
+    options: { plugins: { legend: { labels: { color: tickColor } },
+        tooltip: { callbacks: { label: c =>
+          c.dataset.type === 'scatter' ? c.raw.t : c.formattedValue } } },
+      scales: { x: { ticks: { maxTicksLimit: 10, color: tickColor }, grid: { color: gridColor } },
+                y: { ticks: { color: tickColor }, grid: { color: gridColor } } } }
+  });
+}
+</script>
+{% endblock %}

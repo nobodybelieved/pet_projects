@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% set active='funnel' %}
+{% block title %}Funnel — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-2. Funnel — где теряются тикеры</h1>
+
+{% for s in warn_steps %}
+<div class="warn">Шаг «{{ s }}» съедает &gt; 40% входа — это скорее баг, чем фильтр.</div>
+{% endfor %}
+
+<div class="card">
+<table>
+  <tr><th>шаг</th><th>вошло</th><th>вышло</th><th>выпало</th><th>%</th><th>топ причин</th></tr>
+  {% for s in rep.funnel %}
+  <tr>
+    <td><a href="/funnel?step={{ s.step }}">{{ s.step }}</a></td>
+    <td>{{ s['in'] }}</td><td>{{ s.out }}</td>
+    <td class="{{ 'red' if s['in'] and s.dropped / s['in'] > 0.4 else '' }}">{{ s.dropped }}</td>
+    <td>{{ '%.1f' % (100 * s.dropped / s['in']) if s['in'] else '0.0' }}%</td>
+    <td style="text-align:left">
+      {% for r in s.top_reasons %}{{ r[0] }} <span class="badge">{{ r[1] }}</span> {% endfor %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+</div>
+
+{% if step %}
+<h2>Выпавшие на шаге «{{ step }}» ({{ dropped_rows|length }})</h2>
+<div class="card" style="max-height:420px;overflow:auto">
+<table>
+  <tr><th>тикер</th><th>stage</th><th>код</th><th style="text-align:left">деталь</th></tr>
+  {% for r in dropped_rows %}
+  <tr><td>{{ r.symbol }}</td><td>{{ r.stage }}</td><td>{{ r.reason_code }}</td>
+      <td style="text-align:left">{{ r.detail }}</td></tr>
+  {% else %}
+  <tr><td colspan="4" class="muted">карантинных записей для этого шага нет
+      (dev_limit не карантинится — это конфиг)</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endif %}
+{% endblock %}

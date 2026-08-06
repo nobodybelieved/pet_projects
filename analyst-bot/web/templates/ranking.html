@@ -1,0 +1,141 @@
+{% extends "base.html" %}{% set active='ranking' %}
+{% block title %}Ranking — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-3. Ranking — главная рабочая поверхность</h1>
+
+{% if rep.tickers and rep.tickers[0].stage1_category == 'descriptive' %}
+<div class="warn">Stage 1 сейчас <b>descriptive</b>: Filter Validation ещё не пройдена
+(vol_test ≠ pass). Ранжирование — для чтения, НЕ для отбора.</div>
+{% endif %}
+
+<div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+  <label>Сектор
+    <select id="f-sector"><option value="">все</option>
+      {% for s in sectors %}<option>{{ s }}</option>{% endfor %}
+    </select></label>
+  <label>Корзина
+    <select id="f-basket"><option value="">все</option>
+      <option value="quiet">тихая (core)</option>
+      <option value="active">активная (SMA)</option>
+      <option value="none">вне корзин (ETF)</option>
+    </select></label>
+  <label><input type="checkbox" id="f-etf"> скрыть ETF</label>
+  <label><input type="checkbox" id="f-def"> скрыть financially_deficient</label>
+  <label><input type="checkbox" id="f-fund"> только с фундаменталом</label>
+  <label><input type="checkbox" id="f-pct"> показывать перцентили в секторе</label>
+  <button onclick="exportCsv()">Экспорт CSV</button>
+  <span class="muted" id="row-count"></span>
+</div>
+
+<div class="card" style="max-height:70vh;overflow:auto">
+<table id="rank-table">
+  <thead><tr>
+    <th data-k="quiet_rank">rank</th>
+    <th data-k="ticker">тикер</th>
+    <th data-k="sector">сектор</th>
+    <th data-k="quiet_score">quiet_score</th>
+    <th data-k="basket">корзина</th>
+    <th data-k="ann_vol">ann_vol</th>
+    <th data-k="vol_stability">vol_stab</th>
+    <th data-k="downside_corr_nvda">dcorr NVDA</th>
+    <th data-k="downside_corr_port">dcorr port</th>
+    <th data-k="gap_max">gap_max</th>
+    <th data-k="tail_count_4sigma">tails 4σ</th>
+    <th data-k="median_dollar_volume_20d" class="descriptive" title="гейт Stage 0, descriptive">$vol 20d</th>
+    <th data-k="sharpe_3y" class="descriptive" title="descriptive: не отбирает">sharpe 3y</th>
+    <th data-k="max_dd_3y" class="descriptive" title="descriptive: не отбирает">maxDD 3y</th>
+    <th>флаги</th>
+  </tr></thead>
+  <tbody></tbody>
+</table>
+</div>
+<p class="muted">◌ — descriptive-поле: только для чтения, в отборе не участвует
+(Rule Admission Gate). Stage 1 колонки сейчас
+«{{ rep.tickers[0].stage1_category if rep.tickers }}».</p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const TICKERS = {{ rep.tickers | tojson }};
+const S1CAT = TICKERS.length ? TICKERS[0].stage1_category : 'descriptive';
+let sortKey = 'quiet_rank', sortAsc = true;
+
+function rows() {
+  const sec = document.getElementById('f-sector').value;
+  const basket = document.getElementById('f-basket').value;
+  const hideEtf = document.getElementById('f-etf').checked;
+  const hideDef = document.getElementById('f-def').checked;
+  const onlyFund = document.getElementById('f-fund').checked;
+  return TICKERS.filter(t =>
+    (!sec || t.sector === sec) &&
+    (!basket || (basket === 'none' ? !t.basket : t.basket === basket)) &&
+    (!hideEtf || !t.is_etf) &&
+    (!hideDef || !t.financially_deficient) &&
+    (!onlyFund || !t.no_fundamental_coverage));
+}
+function val(t, k) {
+  if (k === 'ticker') return t.ticker;
+  if (k === 'sector') return t.sector;
+  if (k === 'basket') return t.basket;
+  if (['sharpe_3y','max_dd_3y'].includes(k)) return t.stage2.descriptive[k];
+  if (k in t.stage1) return t.stage1[k];
+  return null;
+}
+const BASKET_LABEL = {quiet:'тихая', active:'активная'};
+function fmt(v, k) {
+  if (v === null || v === undefined) return '<span class="muted">—</span>';
+  if (k === 'basket') {
+    const cls = v === 'quiet' ? 'green' : 'yellow';
+    return `<span class="${cls}">${BASKET_LABEL[v] || v}</span>`;
+  }
+  if (typeof v !== 'number') return v;
+  if (k === 'quiet_rank' || k === 'tail_count_4sigma') return v.toFixed(0);
+  if (k === 'median_dollar_volume_20d') return (v/1e6).toFixed(1) + 'M';
+  return v.toFixed(3);
+}
+function render() {
+  const pct = document.getElementById('f-pct').checked;
+  const keys = ['quiet_rank','ticker','sector','quiet_score','basket','ann_vol','vol_stability',
+    'downside_corr_nvda','downside_corr_port','gap_max','tail_count_4sigma',
+    'median_dollar_volume_20d','sharpe_3y','max_dd_3y'];
+  const rs = rows().sort((a,b) => {
+    let x = val(a, sortKey), y = val(b, sortKey);
+    if (x === null) return 1; if (y === null) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * (sortAsc ? 1 : -1);
+  });
+  const s1sel = S1CAT === 'selective';
+  document.querySelector('#rank-table tbody').innerHTML = rs.map(t => {
+    const cells = keys.map(k => {
+      let v = val(t, k);
+      if (pct && t.stage1.pct && k in t.stage1.pct) v = t.stage1.pct[k];
+      const desc = ['median_dollar_volume_20d','sharpe_3y','max_dd_3y'].includes(k)
+                   || (!s1sel && !['quiet_rank','ticker','sector'].includes(k));
+      if (k === 'ticker') return `<td><a href="/ticker/${v}">${v}</a></td>`;
+      return `<td class="${desc ? 'descriptive' : ''}">${fmt(v, k)}</td>`;
+    }).join('');
+    const flags = [t.is_etf ? 'ETF' : '', t.financially_deficient ? 'DEF' : '',
+                   t.no_fundamental_coverage ? 'no-fund' : '',
+                   t.stage3.excluded ? 'excl:' + t.stage3.reason_code : '']
+                  .filter(Boolean).map(f => `<span class="badge">${f}</span>`).join('');
+    return `<tr>${cells}<td style="text-align:left">${flags}</td></tr>`;
+  }).join('');
+  document.getElementById('row-count').textContent = rs.length + ' строк';
+}
+document.querySelectorAll('#rank-table th[data-k]').forEach(th =>
+  th.onclick = () => { const k = th.dataset.k;
+    if (sortKey === k) sortAsc = !sortAsc; else { sortKey = k; sortAsc = true; }
+    render(); });
+document.querySelectorAll('.card input, .card select').forEach(el => el.onchange = render);
+function exportCsv() {
+  const keys = ['quiet_rank','ticker','sector','quiet_score','basket','ann_vol','vol_stability',
+    'downside_corr_nvda','downside_corr_port','gap_max','tail_count_4sigma',
+    'median_dollar_volume_20d'];
+  const lines = [keys.join(',')].concat(rows().map(t =>
+    keys.map(k => val(t, k)).join(',')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/csv'}));
+  a.download = 'ranking_{{ rep.data_as_of }}.csv'; a.click();
+}
+render();
+</script>
+{% endblock %}

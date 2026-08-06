@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% set active='review' %}
+{% block title %}Review — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-7. Manual review — Stage 3 (единственный записывающий экран)</h1>
+<p class="muted">Право руки — только на ИСКЛЮЧЕНИЕ. Кнопки «добавить тикер» нет
+по конструкции (раздел 7 ТЗ: иначе выход скрина перестаёт существовать как
+измеримый объект). Код причины — из закрытого списка; свободный текст только в note.</p>
+
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+<div class="cards">
+  <div class="card" style="flex:2 1 480px">
+    <h2 style="margin-top:0">Очередь: топ-{{ cfg.UI_REVIEW_QUEUE_SIZE }} по quiet_score, не отсмотренные</h2>
+    <table>
+      <tr><th>rank</th><th>тикер</th><th>сектор</th><th>score</th><th>исключить</th></tr>
+      {% for t in queue %}
+      <tr>
+        <td>{{ t.stage1.quiet_rank|round(0) }}</td>
+        <td><a href="/ticker/{{ t.ticker }}">{{ t.ticker }}</a></td>
+        <td>{{ t.sector }}</td>
+        <td>{{ t.stage1.quiet_score|round(3) }}</td>
+        <td>
+          <form method="post" style="display:flex;gap:6px;justify-content:flex-end">
+            <input type="hidden" name="symbol" value="{{ t.ticker }}">
+            <select name="reason_code" required>
+              <option value="" disabled {{ 'selected' if not request.args.get('symbol') == t.ticker }}>код причины…</option>
+              {% for c in reason_codes %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+            <input name="note" placeholder="note (свободный текст)" style="width:180px">
+            <button>исключить</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <div class="card" style="flex:1 1 320px">
+    <h2 style="margin-top:0">История исключений</h2>
+    <p class="muted">Датировано — через полгода проверишь, был ли ты прав.</p>
+    <table>
+      <tr><th>тикер</th><th>дата</th><th>код</th><th style="text-align:left">note</th></tr>
+      {% for r in excluded %}
+      <tr><td>{{ r.symbol }}</td><td>{{ r.excluded_at }}</td>
+          <td>{{ r.reason_code }}</td><td style="text-align:left">{{ r.note }}</td></tr>
+      {% else %}<tr><td colspan="4" class="muted">пусто</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}

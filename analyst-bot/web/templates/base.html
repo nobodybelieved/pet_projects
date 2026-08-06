@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}analyst-bot{% endblock %}</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#0f1420; color:#dbe2ef; font:14px/1.5 "Segoe UI",system-ui,sans-serif; }
+  a { color:#7fb4ff; text-decoration:none; } a:hover { text-decoration:underline; }
+  nav { display:flex; gap:4px; padding:10px 16px; background:#151c2c; border-bottom:1px solid #263149; flex-wrap:wrap; align-items:center;}
+  nav a { padding:6px 12px; border-radius:6px; color:#9fb0cc; }
+  nav a.active, nav a:hover { background:#22304d; color:#fff; text-decoration:none; }
+  nav .brand { font-weight:600; color:#fff; margin-right:12px; }
+  main { padding:18px 22px; max-width:1500px; margin:0 auto; }
+  h1 { font-size:20px; margin:6px 0 14px; } h2 { font-size:16px; margin:18px 0 8px; color:#aebcd8;}
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th,td { padding:5px 9px; border-bottom:1px solid #233049; text-align:right; white-space:nowrap;}
+  th { color:#8fa1c0; position:sticky; top:0; background:#0f1420; cursor:pointer; }
+  th:first-child, td:first-child { text-align:left; }
+  tr:hover td { background:#18203380; }
+  .card { background:#151c2c; border:1px solid #263149; border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .cards { display:flex; gap:14px; flex-wrap:wrap; }
+  .cards .card { flex:1 1 240px; }
+  .big { font-size:26px; font-weight:700; }
+  .muted, .descriptive { color:#7d8aa5; }
+  .descriptive::after { content:" ◌"; color:#5a6884; font-size:11px; }
+  .green { color:#39d98a; } .yellow { color:#ffd166; } .red { color:#ff6b6b; }
+  .dot { display:inline-block; width:14px; height:14px; border-radius:50%; margin-right:8px; }
+  .dot.green{background:#39d98a}.dot.yellow{background:#ffd166}.dot.red{background:#ff6b6b}
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; background:#22304d; color:#9fb0cc; margin-left:6px;}
+  .warn { background:#3a2b17; border:1px solid #8a6a2f; color:#ffd166; padding:8px 12px; border-radius:8px; margin:8px 0; }
+  .error { background:#3a1720; border:1px solid #8a2f43; color:#ff8fa3; padding:8px 12px; border-radius:8px; margin:8px 0; }
+  input,select,textarea,button { background:#1b2436; color:#dbe2ef; border:1px solid #31405f; border-radius:6px; padding:6px 10px; font:inherit; }
+  button { cursor:pointer; background:#28457a; } button:hover { background:#33589b; }
+  .chart-box { background:#151c2c; border:1px solid #263149; border-radius:10px; padding:10px; margin-bottom:14px; }
+  .heat td { text-align:center; min-width:64px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:1000px){ .grid2{grid-template-columns:1fr;} }
+</style>
+</head>
+<body>
+<nav>
+  <span class="brand">🔬 analyst-bot</span>
+  <a href="/" class="{{ 'active' if active=='health' }}">Health</a>
+  <a href="/funnel" class="{{ 'active' if active=='funnel' }}">Funnel</a>
+  <a href="/ranking" class="{{ 'active' if active=='ranking' }}">Ranking</a>
+  <a href="/diagnostics" class="{{ 'active' if active=='diagnostics' }}">Diagnostics</a>
+  <a href="/validation" class="{{ 'active' if active=='validation' }}">Validation</a>
+  <a href="/backtest" class="{{ 'active' if active=='backtest' }}">Backtest</a>
+  <a href="/review" class="{{ 'active' if active=='review' }}">Review</a>
+  <a href="/portfolio" class="{{ 'active' if active=='portfolio' }}">Portfolio</a>
+  {% if rep %}<span class="badge">as_of {{ rep.data_as_of }}</span>
+  {% if rep.survivorship_contaminated %}<span class="badge" title="история старше начала архива списков">survivorship ⚠</span>{% endif %}{% endif %}
+</nav>
+<main>{% block content %}{% endblock %}</main>
+<script src="/static/chart.umd.min.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

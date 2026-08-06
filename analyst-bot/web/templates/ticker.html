@@ -1,0 +1,152 @@
+{% extends "base.html" %}{% set active='ranking' %}
+{% block title %}{{ t.ticker }} — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-4. {{ t.ticker }}
+  <span class="badge">{{ t.sector }}</span>
+  {% if t.is_etf %}<span class="badge">ETF</span>{% endif %}
+  {% if t.no_fundamental_coverage %}<span class="badge">no fundamental coverage</span>{% endif %}
+  {% if t.basket=='quiet' %}<span class="badge" style="background:#1c3a2a;color:#39d98a">тихая корзина</span>
+  {% elif t.basket=='active' %}<span class="badge" style="background:#3a2b17;color:#ffd166">активная корзина</span>{% endif %}
+  {% if t.stage3.excluded %}<span class="badge red">исключён: {{ t.stage3.reason_code }}</span>{% endif %}
+</h1>
+
+<div class="card" style="font-size:15px">{{ summary }}</div>
+
+<details class="card">
+  <summary style="cursor:pointer;color:#9fb0cc">❔ Что означают метрики (нажми)</summary>
+  <div style="margin-top:10px;line-height:1.7">
+    <div><b>quiet_score</b> — балл «тишины» 0..1. Среднее из 6 метрик ниже,
+      каждая переведена в перцентиль <i>внутри сектора</i> (чтобы не сравнивать
+      софт с коммуналками) и развёрнута так, что больше = тише. Не цена, не
+      прогноз — только структурная спокойность.</div>
+    <div><b>ann_vol</b> — годовая волатильность: разброс дневных доходностей ×√252.
+      Ниже = спокойнее. 0.20 = ±20% «нормального» годового колебания.</div>
+    <div><b>vol_stability (vol_stab)</b> — насколько ровная сама волатильность:
+      std/среднее годовой волы по 8 кварталам. Низкое = спокоен стабильно, а не
+      «затих на время».</div>
+    <div><b>downside_corr NVDA/port</b> — корреляция с NVDA (и с портфелем)
+      <i>только в худшие 10% дней NVDA</i>. Показывает, падает ли бумага вместе
+      с NVDA в обвал (обычная корреляция это прячет). Ниже = лучше диверсифицирует.</div>
+    <div><b>gap_max</b> — самый большой ночной разрыв за год: |log(open/вчерашний close)|.
+      Ловит риск, который дневная вола не видит (обвал на отчёте между сессиями).</div>
+    <div><b>tails 4σ (tail_count_4sigma)</b> — сколько дней за год движение было
+      больше 4 стандартных отклонений. «Жирные хвосты»: 0 = без экстремальных скачков.</div>
+    <div><b>ulcer_index</b> — глубина и длительность просадок вместе:
+      √(среднее квадратов просадок). В отличие от max_dd (один худший день),
+      использует всю траекторию. Ниже = меньше «болело» держать.</div>
+    <div class="muted"><b>График «Доходности vs NVDA»</b>: каждая точка — один день,
+      по оси X дневная доходность NVDA, по Y — этой бумаги. Красные точки — худшие
+      10% дней NVDA. Если красные висят внизу — бумага падает вместе с NVDA в обвал
+      (плохо). Если красные разбросаны у нуля — не падает синхронно (хорошо).</div>
+  </div>
+</details>
+
+<div class="cards">
+  <div class="card">
+    <h2 style="margin-top:0">Stage 1 <span class="badge">{{ t.stage1_category }}</span></h2>
+    <div>quiet_rank: <b>{{ t.stage1.quiet_rank|round(0) if t.stage1.quiet_rank is not none else '—' }}</b>
+      / score: {{ t.stage1.quiet_score|round(3) if t.stage1.quiet_score is not none else '—' }}</div>
+    {% for m in ['ann_vol','vol_stability','downside_corr_nvda','downside_corr_port','gap_max','tail_count_4sigma'] %}
+      <div>{{ m }}: {{ t.stage1[m]|round(4) if t.stage1[m] is not none else '—' }}
+        <span class="muted">(pct {{ t.stage1.pct[m]|round(2) if t.stage1.pct[m] is not none else '—' }})</span></div>
+    {% endfor %}
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Фундаментал (Stage 2a)</h2>
+    {% if t.stage2.fundamentals %}
+      {% set f = t.stage2.fundamentals %}
+      {% set flabels = {
+        'rev_ttm':'Выручка TTM','rev_yoy':'Рост выручки YoY','ni_ttm':'Чистая прибыль TTM',
+        'net_margin':'Чистая маржа','net_margin_yoy_pp':'Δ маржи YoY, п.п.',
+        'roic':'ROIC','fcf_ttm':'Своб. денежный поток TTM','pe_ttm':'P/E',
+        'ev_fcf':'EV/FCF','fcf_yield':'FCF yield','earnings_yield':'Earnings yield',
+        'total_payout_coverage':'Покрытие выплат FCF','accruals':'Accruals',
+        'shares_diluted_cagr_5y':'CAGR акций 5л'} %}
+      {% for k, lab in flabels.items() %}{% if f.get(k) is not none %}
+        <div>{{ lab }}:
+          {% if k in ['rev_ttm','ni_ttm','fcf_ttm'] %}<b>${{ (f[k]/1e9)|round(2) }}млрд</b>
+          {% elif k in ['rev_yoy','net_margin','roic','fcf_yield','earnings_yield','shares_diluted_cagr_5y'] %}<b>{{ (f[k]*100)|round(1) }}%</b>
+          {% elif k=='net_margin_yoy_pp' %}<b>{{ (f[k]*100)|round(1) }}</b>
+          {% else %}<b>{{ f[k]|round(2) }}</b>{% endif %}</div>
+      {% endif %}{% endfor %}
+    {% else %}
+      <div class="muted">Нет данных EDGAR{% if t.no_fundamental_coverage %} (нет покрытия SEC){% else %} — идёт краул, обнови позже{% endif %}.</div>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Stage 2c <span class="badge">descriptive</span></h2>
+    {% for k, v in t.stage2.descriptive.items() %}
+      <div class="descriptive">{{ k }}: {{ v|round(4) if v is not none else '—' }}</div>
+    {% endfor %}
+    <h2>gates_failed</h2>
+    {% for g in t.stage2.gates_failed %}<div class="red">{{ g }}</div>
+    {% else %}<div class="green">пусто</div>{% endfor %}
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Leverage</h2>
+    {% if t.stage2.leverage %}
+      {% for k, v in t.stage2.leverage.items() %}
+        <div>{{ k }}: {{ v|round(3) if v is not none else 'NULL' }}</div>
+      {% endfor %}
+    {% else %}<div class="muted">нет данных EDGAR</div>{% endif %}
+    <form method="get" action="/review" style="margin-top:10px">
+      <input type="hidden" name="symbol" value="{{ t.ticker }}">
+      <button>исключить (→ UI-7)</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="chart-box"><b>Цена (log) + gap-события |r|&gt;4σ</b><canvas id="price"></canvas></div>
+  <div class="chart-box"><b>ann_vol по кварталам (vol_stability)</b><canvas id="qvol"></canvas></div>
+</div>
+<div class="grid2">
+  <div class="chart-box"><b>Доходности vs NVDA (красное — худший дециль NVDA)</b><canvas id="scatter"></canvas></div>
+  <div class="chart-box" style="max-height:420px;overflow:auto">
+    <b>Фундаментал (посл. строки, point-in-time)</b>
+    <table>
+      <tr><th>метрика</th><th>period_end</th><th>значение</th><th>filing_date</th><th>тег</th></tr>
+      {% for r in fund_rows %}
+      <tr><td>{{ r.metric }}</td><td>{{ r.period_end }}</td>
+          <td>{{ '%.3g' % r.value if r.value is not none else 'NULL' }}</td>
+          <td>{{ r.filing_date }}</td><td class="muted">{{ r.xbrl_tag }}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">нет строк (FETCH_FUNDAMENTALS выключен
+        или нет покрытия)</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const P = {{ price_series|safe }}, G = {{ gap_marks|safe }},
+      Q = {{ qvol|safe }}, S = {{ scatter|safe }};
+const gridColor = '#233049', tickColor = '#8fa1c0';
+new Chart(document.getElementById('price'), {
+  data: { datasets: [
+    { type:'line', label:'close', data:P, pointRadius:0, borderWidth:1.2, borderColor:'#7fb4ff' },
+    { type:'scatter', label:'gap |r|>4σ', data:G, pointRadius:4, backgroundColor:'#ff6b6b' }]},
+  options: { scales: {
+      x:{ type:'category', ticks:{ maxTicksLimit:8, color:tickColor }, grid:{color:gridColor} },
+      y:{ type:'logarithmic', ticks:{ color:tickColor }, grid:{color:gridColor} } },
+    plugins:{ legend:{ labels:{ color:tickColor } } } }
+});
+new Chart(document.getElementById('qvol'), {
+  type:'bar',
+  data:{ labels:Q.map(d=>d.x), datasets:[{ label:'ann_vol за квартал',
+    data:Q.map(d=>d.y), backgroundColor:'#4d7cc7' }]},
+  options:{ scales:{ x:{ticks:{color:tickColor},grid:{color:gridColor}},
+    y:{ticks:{color:tickColor},grid:{color:gridColor}} },
+    plugins:{ legend:{ labels:{ color:tickColor } } } }
+});
+new Chart(document.getElementById('scatter'), {
+  type:'scatter',
+  data:{ datasets:[
+    { label:'обычные дни', data:S.filter(p=>!p.worst), pointRadius:2, backgroundColor:'#4d7cc766' },
+    { label:'худший дециль NVDA', data:S.filter(p=>p.worst), pointRadius:3, backgroundColor:'#ff6b6b' }]},
+  options:{ scales:{ x:{title:{display:true,text:'r NVDA',color:tickColor},ticks:{color:tickColor},grid:{color:gridColor}},
+    y:{title:{display:true,text:'r {{ t.ticker }}',color:tickColor},ticks:{color:tickColor},grid:{color:gridColor}} },
+    plugins:{ legend:{ labels:{ color:tickColor } } } }
+});
+</script>
+{% endblock %}

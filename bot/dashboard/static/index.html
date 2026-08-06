@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpaca Paper Bot</title>
+<script src="/static/chart.umd.min.js"></script>
+<style>
+  :root{
+    color-scheme: dark;
+    --page:#0d0d0d; --surface:#1a1a19; --ink:#ffffff; --ink2:#c3c2b7;
+    --muted:#898781; --grid:#2c2c2a; --ring:rgba(255,255,255,.10);
+    --blue:#3987e5; --aqua:#199e70; --yellow:#c98500; --green:#008300;
+    --violet:#9085e9; --red:#e66767; --magenta:#d55181; --orange:#d95926;
+    --good:#0ca30c; --warn:#fab219; --crit:#d03b3b;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{background:var(--page);color:var(--ink);
+       font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:20px}
+  h1{font-size:17px;font-weight:600;letter-spacing:.3px}
+  .num{font-variant-numeric:tabular-nums}
+  .topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .badge{font-size:11px;font-weight:600;letter-spacing:.5px;padding:4px 10px;
+         border-radius:99px;border:1px solid var(--ring);color:var(--ink2)}
+  .badge.on{color:var(--good);border-color:var(--good)}
+  .badge.off{color:var(--muted)}
+  .badge.pause{color:var(--warn);border-color:var(--warn)}
+  .badge.halt{color:var(--crit);border-color:var(--crit)}
+  .spacer{flex:1}
+  button{background:var(--surface);color:var(--ink);border:1px solid var(--ring);
+         border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--muted)}
+  button.primary{border-color:var(--blue);color:var(--blue)}
+  button.warn{border-color:var(--warn);color:var(--warn)}
+  button:disabled{opacity:.45;cursor:wait}
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
+  .card{background:var(--surface);border:1px solid var(--ring);
+        border-radius:12px;padding:16px}
+  .card h2{font-size:12px;font-weight:600;color:var(--muted);
+           text-transform:uppercase;letter-spacing:.8px;margin-bottom:10px}
+  .hero{grid-column:span 12;display:flex;gap:36px;flex-wrap:wrap;align-items:baseline}
+  .hero .big{font-size:34px;font-weight:650}
+  .hero .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;
+             letter-spacing:.8px;margin-bottom:2px}
+  .hero .val{font-size:20px;font-weight:600}
+  .pos{color:var(--good)} .neg{color:var(--crit)}
+  .c-equity{grid-column:span 8;min-height:340px}
+  .c-alloc{grid-column:span 4;min-height:340px}
+  .c-half{grid-column:span 6}
+  .c-full{grid-column:span 12}
+  @media(max-width:980px){.c-equity,.c-alloc,.c-half{grid-column:span 12}}
+  table{width:100%;border-collapse:collapse}
+  th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;
+     text-align:right;padding:6px 8px;border-bottom:1px solid var(--grid)}
+  td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--grid);
+     font-variant-numeric:tabular-nums;color:var(--ink2)}
+  th:first-child,td:first-child{text-align:left}
+  td.sym{color:var(--ink);font-weight:600}
+  td .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px}
+  .chip{font-size:10px;padding:2px 7px;border-radius:99px;border:1px solid var(--grid);
+        color:var(--muted)}
+  .chip.core{color:var(--blue);border-color:var(--blue)}
+  .chip.on{color:var(--good);border-color:var(--good)}
+  .xbtn{padding:3px 9px;font-size:12px;border-radius:6px}
+  .range button{padding:4px 10px;font-size:12px;border-radius:6px}
+  .range button.act{border-color:var(--blue);color:var(--blue)}
+  pre{font:12px/1.5 Consolas,monospace;color:var(--ink2);overflow:auto;
+      max-height:260px;white-space:pre-wrap}
+  .updated{font-size:11px;color:var(--muted)}
+  #modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;
+         align-items:center;justify-content:center;z-index:10}
+  #modal .box{background:var(--surface);border:1px solid var(--ring);border-radius:12px;
+              max-width:760px;width:92%;max-height:80vh;padding:18px;display:flex;
+              flex-direction:column;gap:10px}
+  #modal pre{max-height:60vh}
+  .chart-wrap{position:relative;height:270px}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>⚡ ALPACA PAPER BOT</h1>
+  <span id="b-market" class="badge off">РЫНОК —</span>
+  <span id="b-bot" class="badge">БОТ —</span>
+  <span id="b-mode" class="badge" style="display:none">СИГНАЛЬНЫЙ РЕЖИМ</span>
+  <span id="b-halt" class="badge halt" style="display:none">CIRCUIT BREAKER</span>
+  <span class="spacer"></span>
+  <span class="updated" id="updated"></span>
+  <button id="btn-pause" class="warn">⏸ Пауза</button>
+  <button id="btn-run" class="primary">▶ Запустить бота</button>
+  <button id="btn-dry">Dry-run</button>
+</div>
+
+<div class="grid">
+  <div class="card hero">
+    <div><div class="lbl">Equity</div><div class="big num" id="h-equity">—</div></div>
+    <div><div class="lbl">P&amp;L с запуска</div><div class="val num" id="h-pnl">—</div></div>
+    <div><div class="lbl">Против SPY</div><div class="val num" id="h-vs-spy">—</div></div>
+    <div><div class="lbl">Позиции сегодня</div><div class="val num" id="h-today">—</div></div>
+    <div><div class="lbl">Кэш</div><div class="val num" id="h-cash">—</div></div>
+  </div>
+
+  <div class="card c-equity">
+    <div style="display:flex;align-items:center">
+      <h2>Рост портфеля vs SPY, % с запуска бота</h2>
+      <span class="spacer"></span>
+      <span class="range">
+        <button id="r-all" class="act">Всё</button>
+        <button id="r-day">Сегодня</button>
+      </span>
+    </div>
+    <div class="chart-wrap"><canvas id="chart-equity"></canvas></div>
+  </div>
+
+  <div class="card c-alloc">
+    <h2>Распределение портфеля</h2>
+    <div class="chart-wrap"><canvas id="chart-alloc"></canvas></div>
+  </div>
+
+  <div class="card c-full">
+    <h2>Позиции</h2>
+    <table id="t-pos"><thead><tr>
+      <th>Тикер</th><th>Тип</th><th>Кол-во</th><th>Вход</th><th>Цена</th>
+      <th>Стоимость</th><th>Вес</th><th>P&amp;L $</th><th>P&amp;L %</th><th>Сегодня</th><th></th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card c-full">
+    <div style="display:flex;align-items:center">
+      <h2>Журнал решений — что решил бот и почему</h2>
+      <span class="spacer"></span>
+      <span class="range">
+        <button id="d-all" class="act">Все</button>
+        <button id="d-exec">Исполненные</button>
+        <button id="d-reco">Сигналы/алерты</button>
+      </span>
+    </div>
+    <table id="t-dec"><thead><tr>
+      <th style="width:110px">Время</th><th style="width:90px">Тип</th>
+      <th style="width:70px">Тикер</th><th style="width:220px">Решение</th>
+      <th style="width:40px">Исп.</th><th>Причина</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card c-half">
+    <h2>Сигналы сателлита (SMA20/50 + momentum 3 мес)</h2>
+    <table id="t-sig"><thead><tr>
+      <th>Тикер</th><th>Сигнал</th><th>Momentum</th><th>Закрытие</th><th>В портфеле</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card c-half">
+    <h2>Последние сделки</h2>
+    <table id="t-trades"><thead><tr>
+      <th>Дата</th><th>Тикер</th><th>Сторона</th><th>Объём</th><th>Причина</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card c-half">
+    <h2>Исполнение: slippage от цены решения</h2>
+    <table id="t-fills"><thead><tr>
+      <th>Дата</th><th>Тикер</th><th>Сторона</th><th>Решение</th>
+      <th>Филл</th><th>Slippage</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card c-half">
+    <h2>Лог бота</h2>
+    <pre id="log">загрузка…</pre>
+  </div>
+</div>
+
+<div id="modal"><div class="box">
+  <div style="display:flex"><b id="m-title">Результат</b>
+    <span class="spacer"></span><button class="xbtn" onclick="modal(false)">✕</button></div>
+  <pre id="m-body"></pre>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt$ = v => v.toLocaleString('ru-RU',{style:'currency',currency:'USD',maximumFractionDigits:2});
+const fmtPct = v => (v>=0?'+':'') + v.toFixed(2) + '%';
+const cls = v => v>=0 ? 'pos' : 'neg';
+
+/* цвет закреплён за инструментом (ядро) + слоты для сателлита */
+const COLORS = {SPY:'#3987e5', QQQ:'#199e70', GLD:'#c98500', BIL:'#008300',
+                CASH:'#383835'};
+const SAT_SLOTS = ['#9085e9','#e66767','#d55181','#d95926'];
+function colorFor(sym, satIdx){ return COLORS[sym] ?? SAT_SLOTS[satIdx % 4]; }
+
+let range = 'all', paused = false, histPoints = [];
+
+/* ---------- графики ---------- */
+const gridOpts = {color:'#2c2c2a'};
+const tickColor = '#898781';
+Chart.defaults.font.family = 'system-ui, "Segoe UI", sans-serif';
+Chart.defaults.color = tickColor;
+
+const eqChart = new Chart($('chart-equity'), {
+  type:'line',
+  data:{labels:[], datasets:[
+    {label:'Портфель', data:[], borderColor:'#3987e5', borderWidth:2,
+     pointRadius:0, pointHoverRadius:4, tension:.25},
+    {label:'SPY', data:[], borderColor:'#898781', borderWidth:2,
+     borderDash:[6,4], pointRadius:0, pointHoverRadius:4, tension:.25},
+  ]},
+  options:{
+    responsive:true, maintainAspectRatio:false, animation:false,
+    interaction:{mode:'index', intersect:false},
+    plugins:{
+      legend:{labels:{boxWidth:18, boxHeight:2, color:'#c3c2b7'}},
+      tooltip:{backgroundColor:'#252523', borderColor:'rgba(255,255,255,.1)',
+               borderWidth:1, titleColor:'#fff', bodyColor:'#c3c2b7',
+               callbacks:{label:c=>` ${c.dataset.label}: ${fmtPct(c.parsed.y)}`}}
+    },
+    scales:{
+      x:{grid:{display:false}, ticks:{maxTicksLimit:8, maxRotation:0}},
+      y:{grid:gridOpts, border:{display:false},
+         ticks:{callback:v=>fmtPct(v)}}
+    }
+  }
+});
+
+const allocChart = new Chart($('chart-alloc'), {
+  type:'doughnut',
+  data:{labels:[], datasets:[{data:[], backgroundColor:[],
+        borderColor:'#1a1a19', borderWidth:2, hoverOffset:6}]},
+  options:{
+    responsive:true, maintainAspectRatio:false, cutout:'62%', animation:false,
+    plugins:{
+      legend:{position:'right', labels:{boxWidth:10, boxHeight:10, color:'#c3c2b7',
+                                        padding:10}},
+      tooltip:{backgroundColor:'#252523', borderColor:'rgba(255,255,255,.1)',
+               borderWidth:1, titleColor:'#fff', bodyColor:'#c3c2b7',
+               callbacks:{label:c=>` ${fmt$(c.parsed)}`}}
+    }
+  }
+});
+
+/* ---------- загрузка данных ---------- */
+async function j(url, opts){ const r = await fetch(url, opts); return r.json(); }
+
+async function loadStatus(){
+  try{
+    const s = await j('/api/status');
+    paused = s.paused;
+    $('h-equity').textContent = fmt$(s.equity);
+    $('h-cash').textContent = fmt$(s.cash);
+    if (s.baseline_equity){
+      const pnl = s.equity - s.baseline_equity;
+      const el = $('h-pnl');
+      el.textContent = `${fmt$(pnl)} (${fmtPct(pnl/s.baseline_equity*100)})`;
+      el.className = 'val num ' + cls(pnl);
+    }
+    const today = s.positions.reduce((a,p)=>a+p.today_pl, 0);
+    $('h-today').textContent = fmt$(today);
+    $('h-today').className = 'val num ' + cls(today);
+
+    const bm = $('b-market');
+    bm.textContent = s.market_open ? 'РЫНОК ОТКРЫТ' : 'РЫНОК ЗАКРЫТ';
+    bm.className = 'badge ' + (s.market_open ? 'on' : 'off');
+    const bb = $('b-bot');
+    bb.textContent = paused ? 'БОТ НА ПАУЗЕ' : 'БОТ АКТИВЕН';
+    bb.className = 'badge ' + (paused ? 'pause' : 'on');
+    $('b-halt').style.display = s.halted ? '' : 'none';
+    if (s.mode && !s.mode.auto_enter){
+      const bm2 = $('b-mode');
+      bm2.style.display = '';
+      bm2.title = 'Автовходы выключены (§4: проверенного сигнала нет). ' +
+                  'Исполняются только стоп-лосс и circuit breaker.';
+    } else { $('b-mode').style.display = 'none'; }
+    $('btn-pause').textContent = paused ? '▶ Возобновить' : '⏸ Пауза';
+
+    /* позиции */
+    const tb = $('t-pos').querySelector('tbody');
+    tb.innerHTML = '';
+    let satIdx = 0;
+    for (const p of s.positions){
+      const color = colorFor(p.symbol, p.core ? 0 : satIdx);
+      if (!p.core && !(p.symbol in COLORS)) satIdx++;
+      const tr = document.createElement('tr');
+      const wStyle = p.over_limit ? 'color:var(--warn);font-weight:600' : '';
+      const wTitle = p.over_limit
+        ? `превышен лимит ${(p.weight_limit*100).toFixed(0)}% (§2.4 конспекта)` : '';
+      tr.innerHTML =
+        `<td class="sym"><span class="dot" style="background:${color}"></span>${p.symbol}</td>` +
+        `<td><span class="chip ${p.core?'core':''}">${p.core?'ядро':'сателлит'}</span></td>` +
+        `<td>${p.qty.toLocaleString('ru-RU',{maximumFractionDigits:4})}</td>` +
+        `<td>${p.entry.toFixed(2)}</td><td>${p.price.toFixed(2)}</td>` +
+        `<td>${fmt$(p.value)}</td>` +
+        `<td style="${wStyle}" title="${wTitle}">${(p.weight*100).toFixed(1)}%${p.over_limit?' ⚠':''}</td>` +
+        `<td class="${cls(p.pl)}">${fmt$(p.pl)}</td>` +
+        `<td class="${cls(p.pl)}">${fmtPct(p.plpc*100)}</td>` +
+        `<td class="${cls(p.today_pl)}">${fmt$(p.today_pl)}</td>` +
+        `<td><button class="xbtn" onclick="closePos('${p.symbol}')">закрыть</button></td>`;
+      tb.appendChild(tr);
+    }
+
+    /* аллокация */
+    const labels = s.positions.map(p=>p.symbol).concat(['Кэш']);
+    let si = 0;
+    const colors = s.positions.map(p=>{
+      const c = colorFor(p.symbol, si);
+      if (!(p.symbol in COLORS)) si++;
+      return c;
+    }).concat([COLORS.CASH]);
+    allocChart.data.labels = labels;
+    allocChart.data.datasets[0].data = s.positions.map(p=>p.value).concat([s.cash]);
+    allocChart.data.datasets[0].backgroundColor = colors;
+    allocChart.update();
+
+    $('updated').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU');
+  }catch(e){ $('updated').textContent = 'нет связи с сервером'; }
+}
+
+async function loadHistory(){
+  try{
+    const h = await j('/api/history');
+    histPoints = h.points;
+    drawHistory();
+  }catch(e){}
+}
+
+function drawHistory(){
+  let pts = histPoints;
+  if (range === 'day'){
+    const today = new Date().toDateString();
+    pts = pts.filter(p => new Date(p.t).toDateString() === today);
+  }
+  if (!pts.length){ return; }
+  const baseEq = pts[0].equity;
+  const baseSpyPt = pts.find(p=>p.spy);
+  const baseSpy = baseSpyPt ? baseSpyPt.spy : null;
+  const multiDay = new Set(pts.map(p=>new Date(p.t).toDateString())).size > 1;
+  eqChart.data.labels = pts.map(p=>{
+    const d = new Date(p.t);
+    return multiDay
+      ? d.toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'}) + ' ' +
+        d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
+      : d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+  });
+  eqChart.data.datasets[0].data = pts.map(p=>(p.equity/baseEq-1)*100);
+  eqChart.data.datasets[1].data = pts.map(p=>p.spy&&baseSpy ? (p.spy/baseSpy-1)*100 : null);
+  eqChart.update();
+
+  /* против SPY: разница индексов на последней точке */
+  const last = pts[pts.length-1];
+  if (baseSpy && last.spy){
+    const diff = (last.equity/baseEq-1)*100 - (last.spy/baseSpy-1)*100;
+    const el = $('h-vs-spy');
+    el.textContent = fmtPct(diff) + ' п.п.';
+    el.className = 'val num ' + cls(diff);
+  }
+}
+
+async function loadSignals(){
+  try{
+    const s = await j('/api/signals');
+    const tb = $('t-sig').querySelector('tbody');
+    tb.innerHTML = '';
+    for (const g of s.signals){
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        `<td class="sym">${g.symbol}</td>` +
+        `<td><span class="chip ${g.on?'on':''}">${g.on?'ON':'off'}</span></td>` +
+        `<td class="${cls(g.momentum)}">${fmtPct(g.momentum*100)}</td>` +
+        `<td>${g.close.toFixed(2)}</td>` +
+        `<td>${g.held?'✔':''}</td>`;
+      tb.appendChild(tr);
+    }
+  }catch(e){}
+}
+
+async function loadTrades(){
+  try{
+    const t = await j('/api/trades');
+    const tb = $('t-trades').querySelector('tbody');
+    tb.innerHTML = '';
+    for (const r of t.trades.slice(0,12)){
+      const amount = r.kind==='notional' ? fmt$(+r.amount)
+                   : r.kind==='qty' ? r.amount+' шт' : r.amount;
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        `<td>${r.run_date}</td><td class="sym">${r.symbol}</td>` +
+        `<td class="${r.side==='buy'?'pos':'neg'}">${r.side}</td>` +
+        `<td>${amount}</td>` +
+        `<td style="text-align:left;max-width:260px">${r.reason}</td>`;
+      tb.appendChild(tr);
+    }
+  }catch(e){}
+}
+
+/* ---------- журнал решений ---------- */
+const KIND_LABEL = {
+  stop_loss:      ['СТОП',      'var(--crit)'],
+  circuit_breaker:['ТОРМОЗ',    'var(--crit)'],
+  risk_alert:     ['РИСК',      'var(--warn)'],
+  structure:      ['СТРУКТУРА', 'var(--warn)'],
+  satellite_entry:['ВХОД',      'var(--blue)'],
+  satellite_exit: ['ВЫХОД',     'var(--orange)'],
+  hold:           ['ДЕРЖИМ',    'var(--muted)'],
+  core_rebalance: ['РЕБАЛАНС',  'var(--muted)'],
+  manual:         ['ВРУЧНУЮ',   'var(--violet)'],
+};
+let decFilter = 'all', decisions = [];
+
+function drawDecisions(){
+  const tb = $('t-dec').querySelector('tbody');
+  tb.innerHTML = '';
+  let rows = decisions;
+  if (decFilter === 'exec') rows = rows.filter(d=>d.executed);
+  if (decFilter === 'reco') rows = rows.filter(d=>!d.executed);
+  for (const d of rows.slice(0,40)){
+    const [label, color] = KIND_LABEL[d.kind] || [d.kind, 'var(--muted)'];
+    const t = new Date(d.ts);
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td>${t.toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})} ` +
+      `${t.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</td>` +
+      `<td><span class="chip" style="color:${color};border-color:${color}">${label}</span></td>` +
+      `<td class="sym">${d.symbol}</td>` +
+      `<td style="text-align:left;color:var(--ink)">${d.decision}</td>` +
+      `<td title="${d.executed?'исполнено':'только журнал'}">${d.executed?'✔':'👁'}</td>` +
+      `<td style="text-align:left;color:var(--ink2);max-width:520px">${d.reason}</td>`;
+    tb.appendChild(tr);
+  }
+  if (!rows.length){
+    tb.innerHTML = '<tr><td colspan="6" style="text-align:left;color:var(--muted)">пока пусто — журнал заполнится при следующем запуске бота</td></tr>';
+  }
+}
+
+async function loadDecisions(){
+  try{
+    const d = await j('/api/decisions');
+    decisions = d.decisions;
+    drawDecisions();
+  }catch(e){}
+}
+
+async function loadFills(){
+  try{
+    const f = await j('/api/fills');
+    const tb = $('t-fills').querySelector('tbody');
+    tb.innerHTML = '';
+    for (const r of f.fills.slice(0,10)){
+      const bp = parseFloat(r.slippage_bp);
+      const tr = document.createElement('tr');
+      tr.innerHTML =
+        `<td>${r.run_date}</td><td class="sym">${r.symbol}</td>` +
+        `<td class="${r.side==='buy'?'pos':'neg'}">${r.side}</td>` +
+        `<td>${(+r.decision_price).toFixed(2)}</td>` +
+        `<td>${(+r.filled_avg_price).toFixed(2)}</td>` +
+        `<td class="${bp<=0?'pos':'neg'}">${bp>=0?'+':''}${bp.toFixed(1)} bp</td>`;
+      tb.appendChild(tr);
+    }
+    if (!f.fills.length){
+      tb.innerHTML = '<tr><td colspan="6" style="text-align:left;color:var(--muted)">филлов с замером пока нет</td></tr>';
+    }
+  }catch(e){}
+}
+
+['d-all','d-exec','d-reco'].forEach(id=>{
+  $(id).onclick = () => {
+    decFilter = id==='d-all' ? 'all' : id==='d-exec' ? 'exec' : 'reco';
+    ['d-all','d-exec','d-reco'].forEach(x=>$(x).classList.toggle('act', x===id));
+    drawDecisions();
+  };
+});
+
+async function loadLogs(){
+  try{
+    const l = await j('/api/logs');
+    const pre = $('log');
+    pre.textContent = l.lines.join('\n') || 'пусто';
+    pre.scrollTop = pre.scrollHeight;
+  }catch(e){}
+}
+
+/* ---------- управление ---------- */
+function modal(show, title, body){
+  $('modal').style.display = show ? 'flex' : 'none';
+  if (title) $('m-title').textContent = title;
+  if (body !== undefined) $('m-body').textContent = body;
+}
+
+$('btn-pause').onclick = async () => {
+  if (!paused && !confirm('Поставить бота на паузу? Позиции останутся, новые сделки прекратятся.')) return;
+  await j(paused ? '/api/resume' : '/api/pause', {method:'POST'});
+  loadStatus();
+};
+
+async function runBot(dry){
+  const btn = dry ? $('btn-dry') : $('btn-run');
+  let queue = false;
+  if (!dry){
+    const open = $('b-market').classList.contains('on');
+    if (!open){
+      if (!confirm('Рынок закрыт. Поставить ордера в очередь до открытия?')) return;
+      queue = true;
+    } else if (!confirm('Запустить бота сейчас?')) return;
+  }
+  btn.disabled = true;
+  try{
+    const r = await j(`/api/run?dry=${dry}&queue=${queue}`, {method:'POST'});
+    modal(true, dry ? 'Dry-run (без сделок)' : 'Запуск бота', r.output || '(пусто)');
+    loadStatus(); loadTrades(); loadLogs(); loadHistory();
+  }catch(e){ modal(true, 'Ошибка', String(e)); }
+  btn.disabled = false;
+}
+$('btn-run').onclick = () => runBot(false);
+$('btn-dry').onclick = () => runBot(true);
+
+async function closePos(sym){
+  if (!confirm(`Закрыть позицию ${sym} по рынку?`)) return;
+  const r = await j('/api/close/'+sym, {method:'POST'});
+  if (!r.ok) modal(true, 'Ошибка', r.error || 'не удалось');
+  setTimeout(()=>{ loadStatus(); loadTrades(); }, 1500);
+}
+
+$('r-all').onclick = () => { range='all'; $('r-all').classList.add('act');
+  $('r-day').classList.remove('act'); drawHistory(); };
+$('r-day').onclick = () => { range='day'; $('r-day').classList.add('act');
+  $('r-all').classList.remove('act'); drawHistory(); };
+
+/* ---------- циклы обновления ---------- */
+loadStatus(); loadHistory(); loadSignals(); loadTrades(); loadLogs();
+loadDecisions(); loadFills();
+setInterval(loadStatus, 15000);
+setInterval(loadHistory, 60000);
+setInterval(loadTrades, 60000);
+setInterval(loadDecisions, 30000);
+setInterval(loadFills, 60000);
+setInterval(loadLogs, 30000);
+setInterval(loadSignals, 5*60000);
+</script>
+</body>
+</html>

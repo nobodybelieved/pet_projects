@@ -1,0 +1,228 @@
+{% extends "base.html" %}{% set active='health' %}
+{% block title %}Health — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-1. Health — можно ли доверять сегодняшнему отчёту</h1>
+
+<div class="card" id="refresh-box">
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <button id="btn-refresh" onclick="startRefresh()">🔄 Обновить данные</button>
+    <label>объём
+      <select id="opt-scope">
+        <option value="basket">только корзина (быстро)</option>
+        <option value="full">весь рынок (~1 час)</option>
+      </select></label>
+    <label class="muted"><input type="checkbox" id="opt-skip"> без докачки цен
+      (только пересчёт)</label>
+    <span class="muted" id="refresh-hint">«Только корзина» качает цены
+      отранжированных имён. «Весь рынок» пересканирует все 11k — нужно, чтобы
+      новые имена могли войти в корзину.</span>
+  </div>
+  <div id="progress-wrap" style="display:none;margin-top:12px">
+    <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+      <b id="p-phase">—</b><span class="muted" id="p-detail"></span>
+      <b id="p-pct">0%</b>
+    </div>
+    <div style="height:14px;background:#1b2436;border:1px solid #31405f;border-radius:8px;overflow:hidden">
+      <div id="p-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#28457a,#4d7cc7);transition:width .5s"></div>
+    </div>
+    <pre id="p-log" class="muted" style="margin:8px 0 0;font-size:11px;max-height:150px;
+      overflow:auto;white-space:pre-wrap;background:#101626;padding:8px;border-radius:6px"></pre>
+  </div>
+
+  <hr style="border:none;border-top:1px solid #263149;margin:14px 0">
+  <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+    <div><b>Докачать историю</b><br>
+      <span class="muted" style="font-size:12px">сейчас в базе с
+        {{ bars_range[0][:10] if bars_range and bars_range[0] else '—' }}.
+        Можно добрать более ранние периоды.</span></div>
+    <label>с<br><input id="bf-start" placeholder="2010-01-01" size="11"></label>
+    <label>по<br><input id="bf-end" placeholder="2015-12-31" size="11"></label>
+    <label>объём<br>
+      <select id="bf-scope">
+        <option value="basket">корзина</option>
+        <option value="full">все тикеры в базе</option>
+      </select></label>
+    <button onclick="checkBackfill()">Проверить, что есть</button>
+    <button onclick="startBackfill()">⬇ Докачать</button>
+  </div>
+  <div id="bf-msg" class="muted" style="margin-top:8px"></div>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <div><span class="dot {{ health.color }}"></span>
+      <span class="big {{ health.color }}">
+        {{ {'green':'OK','yellow':'ВНИМАНИЕ','red':'НЕ ДОВЕРЯТЬ'}[health.color] }}
+      </span></div>
+    {% if health.reason %}<div class="muted">{{ health.reason }}</div>{% endif %}
+    {% if health.age_days is not none %}
+      <div class="muted">возраст отчёта: {{ health.age_days }} торг. дн.
+        (красный при &gt; {{ cfg.REPORT_STALE_RED_TRADING_DAYS }})</div>
+    {% endif %}
+  </div>
+
+  {% if rep %}
+  <div class="card">
+    <h2 style="margin-top:0">Отчёт</h2>
+    <div>data_as_of: <b>{{ rep.data_as_of }}</b></div>
+    <div>generated_at: {{ rep.generated_at }}</div>
+    <div>schema: {{ rep.schema_version }}</div>
+    <div>тикеров в отчёте: <b>{{ rep.tickers|length }}</b></div>
+    <div>survivorship_contaminated:
+      <b class="{{ 'yellow' if rep.survivorship_contaminated else 'green' }}">
+        {{ rep.survivorship_contaminated }}</b></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Адаптеры</h2>
+    {% for name, st in rep.adapters.items() %}
+      <div>{{ name }}:
+        <span class="{{ 'red' if 'fail' in st|string else ('muted' if 'skip' in st|string else 'green') }}">{{ st }}</span>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Filter Validation</h2>
+    {% if rep.filter_validation %}
+      <div>период: {{ rep.filter_validation.as_of }}</div>
+      <div>vol_test:
+        <b class="{{ {'pass':'green','fail':'red'}.get(rep.filter_validation.vol_test,'yellow') }}">
+        {{ rep.filter_validation.vol_test }}</b></div>
+      <div>return_test:
+        <b class="{{ {'pass':'green','fail':'red'}.get(rep.filter_validation.return_test,'yellow') }}">
+        {{ rep.filter_validation.return_test }}</b></div>
+    {% else %}
+      <div class="yellow">ещё не проводилась — Stage 1 весь descriptive,
+        ранжирование не отбирает</div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Карантин ({{ rep.universe.quarantine_total }})</h2>
+    {% for code, n in quarantine_by_code.items() %}
+      <div>{{ code }} <span class="badge">{{ n }}</span></div>
+    {% else %}<div class="muted">пусто</div>{% endfor %}
+    <div style="margin-top:6px"><a href="/funnel">→ воронка</a></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Данные в базе</h2>
+    {% if bars_range and bars_range[0] %}
+      <div>цены: <b>{{ bars_range[0][:10] }}</b> … <b>{{ bars_range[1][:10] }}</b></div>
+      <div>тикеров с ценами: <b>{{ '{:,}'.format(bars_range[2]) }}</b></div>
+      <div class="muted">глубина: {{ cfg.BARS_HISTORY_CALENDAR_DAYS }} календ. дней
+        (~{{ (cfg.BARS_HISTORY_CALENDAR_DAYS / 365)|round(1) }} года) от даты прогона</div>
+      <div class="muted">хранилище: data/facts.sqlite</div>
+    {% else %}<div class="muted">баров нет</div>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let pollTimer = null;
+
+function applyStatus(s) {
+  const wrap = document.getElementById('progress-wrap');
+  const btn = document.getElementById('btn-refresh');
+  if (s.running || s.percent === 100 && s.started_at) wrap.style.display = 'block';
+  document.getElementById('p-phase').textContent = s.phase || '—';
+  document.getElementById('p-detail').textContent = s.detail || '';
+  document.getElementById('p-pct').textContent = (s.percent || 0) + '%';
+  document.getElementById('p-bar').style.width = (s.percent || 0) + '%';
+  document.getElementById('p-log').textContent = s.log_tail || '';
+  if (s.running) {
+    btn.disabled = true; btn.textContent = '⏳ Идёт обновление…';
+  } else {
+    btn.disabled = false; btn.textContent = '🔄 Обновить данные';
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (s.returncode === 0) {
+      document.getElementById('p-bar').style.background = '#39d98a';
+      document.getElementById('refresh-hint').innerHTML =
+        '<b class="green">Готово.</b> Обнови страницу (F5), чтобы увидеть новый отчёт.';
+    } else if (s.returncode !== null) {
+      document.getElementById('p-bar').style.background = '#ff6b6b';
+      document.getElementById('refresh-hint').innerHTML =
+        '<b class="red">Ошибка:</b> ' + (s.error || 'смотри лог ниже');
+    }
+  }
+}
+
+function poll() {
+  fetch('/refresh/status').then(r => r.json()).then(applyStatus).catch(() => {});
+}
+
+function startRefresh() {
+  const btn = document.getElementById('btn-refresh');
+  btn.disabled = true;
+  const fd = new FormData();
+  if (document.getElementById('opt-skip').checked) fd.append('skip_fetch', '1');
+  fd.append('scope', document.getElementById('opt-scope').value);
+  document.getElementById('progress-wrap').style.display = 'block';
+  document.getElementById('p-bar').style.background =
+    'linear-gradient(90deg,#28457a,#4d7cc7)';
+  fetch('/refresh', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(s => {
+      if (s.ok === false) {
+        document.getElementById('refresh-hint').textContent =
+          'Уже идёт прогон — жду его.';
+      }
+      applyStatus(s);
+      if (!pollTimer) pollTimer = setInterval(poll, 2000);
+    })
+    .catch(e => { btn.disabled = false; alert('Не удалось запустить: ' + e); });
+}
+
+function bfDates() {
+  return { s: document.getElementById('bf-start').value.trim(),
+           e: document.getElementById('bf-end').value.trim() };
+}
+
+function checkBackfill() {
+  const { s, e } = bfDates();
+  const msg = document.getElementById('bf-msg');
+  if (!s || !e) { msg.textContent = 'Укажи обе даты в формате ГГГГ-ММ-ДД.'; return; }
+  msg.textContent = 'Проверяю…';
+  fetch(`/backfill/check?start=${s}&end=${e}`).then(r => r.json()).then(d => {
+    if (!d.ok) { msg.textContent = d.reason; return; }
+    if (d.rows > 0) {
+      msg.innerHTML = `<b class="green">Данные за этот период уже есть:</b> ` +
+        `${d.rows.toLocaleString()} строк по ${d.symbols.toLocaleString()} тикерам ` +
+        `(${d.first} … ${d.last}). Докачка добавит только недостающее.`;
+    } else {
+      msg.innerHTML = '<b class="yellow">За этот период данных в базе нет.</b> ' +
+        'Можно докачать — но учти: бесплатный тариф Alpaca обычно не отдаёт ' +
+        'историю раньше ~2016 года.';
+    }
+  }).catch(() => { msg.textContent = 'Не удалось проверить.'; });
+}
+
+function startBackfill() {
+  const { s, e } = bfDates();
+  const msg = document.getElementById('bf-msg');
+  if (!s || !e) { msg.textContent = 'Укажи обе даты в формате ГГГГ-ММ-ДД.'; return; }
+  const fd = new FormData();
+  fd.append('start', s); fd.append('end', e);
+  fd.append('scope', document.getElementById('bf-scope').value);
+  document.getElementById('progress-wrap').style.display = 'block';
+  fetch('/backfill', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok === false) { msg.textContent = d.reason || 'Задача уже идёт.'; return; }
+      msg.textContent = `Докачка ${s} … ${e} запущена.`;
+      applyStatus(d);
+      if (!pollTimer) pollTimer = setInterval(poll, 2000);
+    })
+    .catch(err => { msg.textContent = 'Не удалось запустить: ' + err; });
+}
+
+// если прогон уже идёт (например, открыли страницу заново) — подхватываем
+poll();
+fetch('/refresh/status').then(r => r.json()).then(s => {
+  if (s.running && !pollTimer) pollTimer = setInterval(poll, 2000);
+});
+</script>
+{% endblock %}

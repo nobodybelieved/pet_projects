@@ -1,0 +1,87 @@
+{% extends "base.html" %}{% set active='backtest' %}
+{% block title %}Backtest — analyst-bot{% endblock %}
+{% block content %}
+<h1>Backtest — SMA-кроссовер против buy &amp; hold</h1>
+<p class="muted">Инструмент по запросу (считает на лету, не дневной отчёт).
+Для активной корзины (не-тихие акции) проверяем, зарабатывает ли трендовое
+правило SMA. Множитель = во сколько раз вырос $1. «cost_adj» — с издержками
+{{ cfg.STAGE4_COST_BPS }} б.п. на сделку.</p>
+
+<div class="card">
+<form method="get" action="/backtest" style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end">
+  <label>Тикеры (через запятую)<br>
+    <input name="tickers" value="{{ tickers }}" size="40"></label>
+  <label>SMA быстрая<br><input name="fast" value="{{ fast }}" size="5"></label>
+  <label>SMA медленная<br><input name="slow" value="{{ slow }}" size="5"></label>
+  <label>С даты<br><input name="start" value="{{ start }}" placeholder="ГГГГ-ММ-ДД" size="12"></label>
+  <label>По дату<br><input name="end" value="{{ end }}" placeholder="ГГГГ-ММ-ДД" size="12"></label>
+  <label style="align-self:center"><input type="checkbox" name="benchmark" value="1"
+      {{ 'checked' if show_bh }}> показывать benchmark</label>
+  <button type="submit">Прогнать</button>
+</form>
+</div>
+
+{% for e in errors %}<div class="warn">{{ e }}</div>{% endfor %}
+
+{% if table %}
+<div class="card">
+<table>
+  <tr><th>тикер</th><th>buy&amp;hold ×</th><th>SMA ×</th><th>SMA c издержками ×</th>
+      <th>в рынке %</th><th>signal_edge</th><th>t_stat</th><th>std_ratio</th><th>дней</th></tr>
+  {% for r in table %}
+  <tr>
+    <td><a href="/ticker/{{ r.ticker }}">{{ r.ticker }}</a></td>
+    <td>{{ r.bh_mult|round(2) if r.bh_mult is not none else '—' }}</td>
+    <td class="{{ 'green' if r.strat_mult and r.bh_mult and r.strat_mult > r.bh_mult else '' }}">
+      {{ r.strat_mult|round(2) if r.strat_mult is not none else '—' }}</td>
+    <td>{{ r.cost_adjusted_mult|round(2) if r.cost_adjusted_mult is not none else '—' }}</td>
+    <td>{{ (r.share_in_market*100)|round(0) if r.share_in_market is not none else '—' }}</td>
+    <td>{{ r.signal_edge|round(6) if r.signal_edge is not none else '—' }}</td>
+    <td>{{ r.t_stat|round(2) if r.t_stat is not none else '—' }}</td>
+    <td class="{{ 'red' if r.std_ratio and r.std_ratio > 1 }}">{{ r.std_ratio|round(2) if r.std_ratio is not none else '—' }}</td>
+    <td>{{ r.n }}</td>
+  </tr>
+  {% endfor %}
+</table>
+<p class="muted" style="margin-top:8px">Честное сравнение — <b>signal_edge</b> (per-day
+edge), а не множитель: при малой доле «в рынке» SMA-множитель ниже механически.
+<b>std_ratio &gt; 1</b> (красный) = сигнал берёт более волатильные дни. Полный
+вердикт с поправкой на множественную проверку — на экране Validation (Stage 4).</p>
+</div>
+
+<div class="chart-box">
+  <b>Кривые роста $1 (log-шкала)</b>
+  <canvas id="eq" height="110"></canvas>
+</div>
+{% else %}
+<div class="card muted">Введите тикеры и нажмите «Прогнать».</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+const SERIES = {{ series_json|safe }};
+const gridColor='#233049', tickColor='#8fa1c0';
+const palette=['#7fb4ff','#39d98a','#ffd166','#ff6b6b','#c58cff','#4dd0e1',
+               '#f78fb3','#9ccc65','#ffa94d','#64b5f6','#ba68c8','#4db6ac'];
+if (SERIES.length) {
+  const datasets=[];
+  SERIES.forEach((s,i)=>{
+    const c=palette[i%palette.length];
+    datasets.push({label:s.ticker+' SMA', data:s.strat, borderColor:c,
+                   borderWidth:1.6, pointRadius:0, parsing:{xAxisKey:'x',yAxisKey:'y'}});
+    if (s.bh && s.bh.length)
+      datasets.push({label:s.ticker+' B&H', data:s.bh, borderColor:c,
+                     borderWidth:1, borderDash:[4,3], pointRadius:0,
+                     parsing:{xAxisKey:'x',yAxisKey:'y'}});
+  });
+  new Chart(document.getElementById('eq'), {
+    type:'line', data:{datasets},
+    options:{ animation:false, normalized:true,
+      plugins:{ legend:{ labels:{ color:tickColor, boxWidth:12 } } },
+      scales:{ x:{ type:'category', ticks:{ maxTicksLimit:10, color:tickColor }, grid:{ color:gridColor } },
+               y:{ type:'logarithmic', ticks:{ color:tickColor }, grid:{ color:gridColor } } } }
+  });
+}
+</script>
+{% endblock %}

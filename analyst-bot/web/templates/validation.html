@@ -1,0 +1,173 @@
+{% extends "base.html" %}{% set active='validation' %}
+{% block title %}Validation — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-6. Validation</h1>
+
+<h2>Filter Validation: топ-дециль vs {{ val.config.n_random if val else 1000 }} случайных</h2>
+{% if val %}
+<div class="card">
+  {% if val.rolling %}
+  <div><b>Роллинг</b> ({{ val.as_of }}): {{ val.n_dates }} дат, эффективное n ≈
+    <b>{{ val.effective_n }}</b> (не {{ val.n_dates }} — окна перекрываются)</div>
+  <div>агрегатные вердикты (по МЕДИАНЕ перцентиля across t):
+    vol_test = <b class="{{ {'pass':'green','fail':'red'}.get(val.verdicts.vol_test,'yellow') }}">{{ val.verdicts.vol_test }}</b>
+    (медиана перцентиля волы {{ val.median_vol_pctl }}),
+    return_test = <b class="{{ {'pass':'green','fail':'red'}.get(val.verdicts.return_test,'yellow') }}">{{ val.verdicts.return_test }}</b>
+    (медиана перцентиля доходности {{ val.median_return_pctl }})</div>
+  <div class="muted">доля дат с pass: вола {{ (val.frac_vol_pass*100)|round(0) }}%,
+    доходность {{ (val.frac_return_pass*100)|round(0) }}%. {{ val.effective_n_note }}</div>
+  {% else %}
+  <div>t = {{ val.t_date }} ({{ val.as_of }}), n_eligible = {{ val.n_eligible }},
+    top_n = {{ val.top_n }}, forward {{ val.forward_days_actual }} торг. дн.</div>
+  <div>вердикты: vol_test =
+    <b class="{{ {'pass':'green','fail':'red'}.get(val.verdicts.vol_test,'yellow') }}">{{ val.verdicts.vol_test }}</b>,
+    return_test =
+    <b class="{{ {'pass':'green','fail':'red'}.get(val.verdicts.return_test,'yellow') }}">{{ val.verdicts.return_test }}</b></div>
+  <div class="muted">{{ val.effective_n_note }} (n_dates = {{ val.n_dates }})</div>
+  {% endif %}
+</div>
+
+{% if val.rolling and val.per_date %}
+<div class="card" style="max-height:320px;overflow:auto">
+  <b>По датам (перцентиль топ-дециля среди случайных)</b>
+  <table>
+    <tr><th>t</th><th>n_eligible</th><th>top_n</th><th>перцентиль волы</th>
+        <th>vol_test</th><th>перцентиль доходности</th><th>return_test</th></tr>
+    {% for d in val.per_date %}
+      {% if 'error' not in d %}
+      <tr><td style="text-align:left">{{ d.t_date }}</td><td>{{ d.n_eligible }}</td>
+        <td>{{ d.top_n }}</td><td>{{ d.vol_pctl }}</td>
+        <td class="{{ {'pass':'green','fail':'red'}.get(d.vol_test,'yellow') }}">{{ d.vol_test }}</td>
+        <td>{{ d.return_pctl }}</td>
+        <td class="{{ {'pass':'green','fail':'red'}.get(d.return_test,'yellow') }}">{{ d.return_test }}</td></tr>
+      {% else %}
+      <tr><td style="text-align:left">{{ d.t_date }}</td>
+        <td colspan="6" class="muted">пропущено: {{ d.error }}</td></tr>
+      {% endif %}
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+<div class="grid2">
+  {% for stat in ['ann_vol','total_return','max_dd'] %}
+  <div class="chart-box">
+    <b>{{ stat }}</b>: топ-дециль = {{ val.top_decile[stat]|round(4) if val.top_decile[stat] is not none else '—' }},
+    перцентиль среди случайных =
+    <b>{{ val.percentile_vs_random[stat]|round(1) if val.percentile_vs_random[stat] is not none else '—' }}</b>
+    <canvas id="fv-{{ stat }}"></canvas>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card yellow">Ещё не запускалась: python run_validation.py
+  (нужны бары с историей до t и 12 месяцев после t).</div>
+{% endif %}
+
+<h2>Stage 4 — бэктест стратегии (per-day edge vs шум)</h2>
+{% if s4 %}
+<div class="card">
+  <div>as_of {{ s4.as_of }}; стратегии: {{ s4.strategies|join(', ') }};
+    издержки {{ s4.cost_bps }} б.п.; окно {{ s4.backtest_days }} торг. дн.</div>
+  <div class="muted" style="margin:6px 0">Сравниваем max|t| по per-day edge
+    (signal_edge = mean_in_pos − mean_market) с медианой max|t| при шуме для
+    k×m тестов. Мультипликаторы не сравниваем — при share_in_market 7-17%
+    strat_mult ниже bh_mult механически.</div>
+  <table>
+    <tr><th>вселенная</th><th>k×m</th><th>max t (edge&gt;0)</th>
+        <th title="двусторонний, диагностик множественной проверки">max|t| (любой знак)</th>
+        <th>медиана шума</th><th>95-й пцл шума (барьер pass)</th><th>вердикт</th>
+        <th>портфель max|t|</th><th>вердикт портфеля</th></tr>
+    {% for u in [s4.before_stage3, s4.after_stage3] %}
+    <tr>
+      <td style="text-align:left">{{ u.label }}</td>
+      <td>{{ u.k_times_m }}</td>
+      <td>{{ u.observed_max_pos_edge_t }}</td>
+      <td class="muted">{{ u.observed_max_abs_t }}</td>
+      <td>{{ u.noise_median_max_abs_t }}</td>
+      <td>{{ u.noise_p95_max_abs_t }}</td>
+      <td class="{{ {'pass':'green','fail':'red'}.get(u.verdict,'yellow') }}">{{ u.verdict }}</td>
+      <td>{{ u.portfolio_max_abs_t }}</td>
+      <td class="{{ {'pass':'green','fail':'red'}.get(u.portfolio_verdict,'yellow') }}">{{ u.portfolio_verdict }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <div class="muted" style="margin-top:6px">{{ s4.before_stage3.t_stat_caveat }}</div>
+  <div style="margin-top:6px">вклад руки (Stage 3): исключено
+    <b>{{ s4.hand_contribution.n_excluded_by_stage3 }}</b> имён —
+    {% if s4.hand_contribution.n_excluded_by_stage3 == 0 %}
+      <span class="muted">вселенные before/after совпадают</span>
+    {% else %}разница вердиктов выше = измеренный вклад{% endif %}</div>
+  <h3 style="margin:12px 0 4px">Портфель equal-weight (before Stage 3)</h3>
+  <table>
+    <tr><th>стратегия</th><th>bh_mult</th><th>strat_mult</th>
+        <th>cost_adj_mult</th><th>share_in_market</th>
+        <th>signal_edge</th><th>t_stat</th><th>std_ratio</th></tr>
+    {% for name, r in s4.before_stage3.portfolio.items() %}
+    <tr><td style="text-align:left">{{ name }}</td>
+      <td>{{ r.bh_mult }}</td><td>{{ r.strat_mult }}</td>
+      <td>{{ r.cost_adjusted_mult }}</td>
+      <td>{{ (r.share_in_market * 100)|round(1) if r.share_in_market is not none else '—' }}%</td>
+      <td>{{ r.signal_edge }}</td>
+      <td class="{{ 'red' if r.std_ratio and r.std_ratio > 1 }}">{{ r.t_stat if r.t_stat is not none else '—' }}</td>
+      <td class="{{ 'red' if r.std_ratio and r.std_ratio > 1 }}" title="std_ratio>1: сигнал берёт более волатильные дни, минус к компаунду через μ−σ²/2">{{ r.std_ratio }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <div class="muted" style="margin-top:6px">Предсказание (заполнено ДО запуска):
+    <i>{{ s4.prediction }}</i></div>
+</div>
+{% else %}
+<div class="card yellow">Stage 4 ещё не запускался:
+  <code>python run_stage4.py --prediction-file pred.md --top-n 20</code>
+  (нужен непустой файл предсказания с mtime раньше старта расчёта).</div>
+{% endif %}
+
+<h2>Rule Admission — журнал допуска правил
+  <a class="badge" href="/validation?all={{ '0' if show_all else '1' }}">
+    {{ 'показать только fail/undetermined' if show_all else 'показать все (' ~ n_rules_total ~ ')' }}</a>
+</h2>
+<div class="card">
+<table>
+  <tr><th>правило</th><th>дата</th><th>k</th><th>наблюдённый max|t|</th>
+      <th>медиана шума</th><th>вердикт</th><th style="text-align:left">статистика</th></tr>
+  {% for r in rules %}
+  <tr>
+    <td>{{ r.rule_name }}</td><td>{{ r.tested_at }}</td><td>{{ r.k_tests }}</td>
+    <td>{{ r.observed if r.observed is not none else '—' }}</td>
+    <td>{{ r.noise_median }}</td>
+    <td class="{{ {'pass':'green','fail':'red'}.get(r.verdict,'yellow') }}">{{ r.verdict }}</td>
+    <td style="text-align:left" class="muted">{{ r.statistic }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="7" class="muted">записей нет — провалы будут видны здесь
+    первыми (фильтр по умолчанию: fail и undetermined)</td></tr>
+  {% endfor %}
+</table>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const VAL = {{ val_json|safe }};
+if (VAL) {
+  const gridColor='#233049', tickColor='#8fa1c0';
+  for (const stat of ['ann_vol','total_return','max_dd']) {
+    const h = VAL.histograms[stat], top = VAL.top_decile[stat];
+    const labels = h.edges.slice(0,-1).map((e,i)=>((e+h.edges[i+1])/2));
+    // ближайший бин к значению топ-дециля подсвечиваем красным
+    let hot = -1, best = Infinity;
+    labels.forEach((c,i)=>{ const d = Math.abs(c-top); if (d<best){best=d;hot=i;} });
+    new Chart(document.getElementById('fv-'+stat), {
+      type:'bar',
+      data:{ labels: labels.map(v=>v.toPrecision(3)),
+        datasets:[{ data:h.counts,
+          backgroundColor: h.counts.map((_,i)=> i===hot ? '#ff6b6b' : '#4d7cc7'),
+          label:'случайные подвыборки' }]},
+      options:{ plugins:{ legend:{ labels:{color:tickColor} } },
+        scales:{ x:{ticks:{maxTicksLimit:8,color:tickColor},grid:{color:gridColor}},
+                 y:{ticks:{color:tickColor},grid:{color:gridColor}} } }
+    });
+  }
+}
+</script>
+{% endblock %}

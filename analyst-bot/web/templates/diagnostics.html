@@ -1,0 +1,100 @@
+{% extends "base.html" %}{% set active='diagnostics' %}
+{% block title %}Diagnostics — analyst-bot{% endblock %}
+{% block content %}
+<h1>UI-5. Metric diagnostics — экран, который не даёт доверять сломанному скринеру</h1>
+
+<details class="card">
+  <summary style="cursor:pointer;color:#9fb0cc">❔ Зачем этот экран (нажми)</summary>
+  <div style="margin-top:10px;line-height:1.7">
+    <p>quiet_score — это среднее из 6 метрик с <b>равными весами</b>. Равные веса
+    честны только если метрики измеряют <b>разное</b>. Этот экран проверяет, что
+    скринер не сломан по трём линиям:</p>
+    <div><b>1. Матрица корреляций 6×6.</b> Если две метрики коррелируют &gt;0.8 —
+    это по сути одна метрика в двух копиях, и она получает <i>двойной</i> вес
+    незаметно. Пример на твоих данных: <code>ann_vol</code> и <code>gap_max</code>
+    = 0.90 — крупные ночные разрывы бывают там же, где высокая дневная вола, так
+    что вместе они тянут score вдвое сильнее. Это предупреждение (жёлтое), не
+    поломка: знаем — учитываем.</div>
+    <div><b>2. Rank-persistence.</b> Совпадает ли ранг метрики с прошлым прогоном
+    (Spearman). Если метрика скачет случайно от даты к дате — она измеряет шум, а
+    не свойство бизнеса. Нужно ≥2 прогона на разные даты (пока один).</div>
+    <div><b>3. Распределения + счётчик NaN.</b> Гистограмма каждой метрики: нет ли
+    странных пиков/выбросов, и сколько значений не посчиталось (NaN). Много NaN =
+    метрика ненадёжна на этой вселенной.</div>
+    <p class="muted">Короче: прежде чем доверять рейтингу, убедись, что 6 «осей»
+    действительно 6, а не 3 в двух копиях.</p>
+  </div>
+</details>
+
+{% if diag.duplicate_pairs %}
+  {% for p in diag.duplicate_pairs %}
+  <div class="warn">|corr({{ p[0] }}, {{ p[1] }})| = {{ p[2] }} &gt;
+    {{ cfg.METRIC_CORR_DUPLICATE_THRESHOLD }} — это одна метрика в двух копиях;
+    равные веса дают этой оси двойной вес.</div>
+  {% endfor %}
+{% else %}
+  <div class="card green">Пар с |corr| &gt; {{ cfg.METRIC_CORR_DUPLICATE_THRESHOLD }} нет.</div>
+{% endif %}
+
+<h2>Матрица корреляций 6×6 (Spearman, n = {{ diag.n_tickers }} тикеров)</h2>
+<div class="card" style="overflow-x:auto">
+<table class="heat">
+  <tr><th></th>{% for m in diag.corr_matrix.metrics %}<th>{{ m }}</th>{% endfor %}</tr>
+  {% for row in diag.corr_matrix['values'] %}
+  <tr><th style="text-align:left">{{ diag.corr_matrix.metrics[loop.index0] }}</th>
+    {% for v in row %}
+      {% if v is none %}<td class="muted">—</td>
+      {% else %}
+      <td style="background:rgba({{ '255,107,107' if v > 0 else '77,124,199' }},{{ (v|abs * 0.85)|round(2) }});
+                 {{ 'outline:2px solid #ff6b6b;' if v|abs > cfg.METRIC_CORR_DUPLICATE_THRESHOLD and loop.index0 != loop.index }}">
+        {{ v|round(2) }}</td>
+      {% endif %}
+    {% endfor %}
+  </tr>
+  {% endfor %}
+</table>
+</div>
+
+<h2>Rank-persistence (Spearman к предыдущей дате)</h2>
+<div class="card">
+{% if diag.rank_persistence %}
+<table>
+  <tr><th>метрика</th><th>Spearman A→B</th><th>n</th></tr>
+  {% for m, p in diag.rank_persistence.items() %}
+  <tr><td>{{ m }}</td><td>{{ p.spearman if p.spearman is not none else '—' }}</td><td>{{ p.n }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="muted">Нужно минимум два прогона на разные даты — пока один.</div>
+{% endif %}
+</div>
+
+<h2>Распределения метрик + NaN</h2>
+<div class="grid2">
+  {% for m, h in diag.histograms.items() %}
+  <div class="chart-box">
+    <b>{{ m }}</b> <span class="badge">NaN: {{ diag.nan_counts[m] }}</span>
+    {% if h %}<canvas id="h-{{ m }}"></canvas>
+    {% else %}<div class="muted">мало данных</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const H = {{ diag.histograms | tojson }};
+const gridColor='#233049', tickColor='#8fa1c0';
+for (const [m, h] of Object.entries(H)) {
+  if (!h) continue;
+  const labels = h.edges.slice(0, -1).map((e,i) => ((e + h.edges[i+1])/2).toPrecision(3));
+  new Chart(document.getElementById('h-' + m), {
+    type: 'bar',
+    data: { labels, datasets: [{ data: h.counts, backgroundColor:'#4d7cc7' }] },
+    options: { plugins: { legend: { display:false } },
+      scales: { x:{ticks:{maxTicksLimit:8,color:tickColor},grid:{color:gridColor}},
+                y:{ticks:{color:tickColor},grid:{color:gridColor}} } }
+  });
+}
+</script>
+{% endblock %}
